@@ -36,7 +36,7 @@ from presto.IO import openFile, getFileType, getOutputHandle, printLog, printMes
                       printError, printWarning
 
 # Defaults
-default_contam_max_error = 0.0
+default_contam_max_mismatch = 0
 default_shared_field = 'SHARED'
 default_contam_shards = 16
 
@@ -79,7 +79,7 @@ def iterSeqFile(seq_file):
             printError('File %s must be FASTA or FASTQ.' % seq_file)
 
 
-def matchSeq(seq_1, seq_2, max_error=default_contam_max_error,
+def matchSeq(seq_1, seq_2, max_mismatch=default_contam_max_mismatch,
              ignore_chars=default_missing_chars):
     """
     Checks whether two read sequences match
@@ -90,12 +90,12 @@ def matchSeq(seq_1, seq_2, max_error=default_contam_max_error,
     Arguments:
       seq_1 : first sequence as an uppercase string.
       seq_2 : second sequence as an uppercase string.
-      max_error : the maximum mismatch rate allowed over the compared positions.
+      max_mismatch : the maximum number of mismatches allowed over the compared positions.
       ignore_chars : set of characters to ignore.
 
     Returns:
-      bool : True if the sequences have the same length, the mismatch rate is at most
-             max_error and at least one position was compared.
+      bool : True if the sequences have the same length, the number of mismatches is at most
+             max_mismatch and at least one position was compared.
     """
     if len(seq_1) != len(seq_2):
         return False
@@ -103,7 +103,6 @@ def matchSeq(seq_1, seq_2, max_error=default_contam_max_error,
         return any(c not in ignore_chars for c in seq_1)
 
     # The compared length never exceeds the sequence length, so exceeding this bound means failure
-    max_mismatch = max_error * len(seq_1)
     mismatch = weight = 0
     for a, b in zip(seq_1, seq_2):
         if a in ignore_chars or b in ignore_chars:
@@ -114,7 +113,7 @@ def matchSeq(seq_1, seq_2, max_error=default_contam_max_error,
             if mismatch > max_mismatch:
                 return False
 
-    return weight > 0 and mismatch <= max_error * weight
+    return weight > 0 and mismatch <= max_mismatch
 
 
 def collectSampleBarcodes(seq_file_1, seq_file_2, field=default_barcode_field,
@@ -216,22 +215,22 @@ def collectSampleReads(seq_file_1, seq_file_2, candidates=None, field=default_ba
     return groups, conflicts
 
 
-def findSharedReads(sample_reads, max_error=default_contam_max_error,
+def findSharedReads(sample_reads, max_mismatch=default_contam_max_mismatch,
                     ignore_chars=default_missing_chars):
     """
     Identifies read pairs matching a read pair from another sample within one barcode
 
     Uses the duplicate search strategy of CollapseSeq. Identical read pairs are collapsed
-    within each sample. When max_error is 0, read pairs without missing characters are then
+    within each sample. When max_mismatch is 0, read pairs without missing characters are then
     matched across samples by hashing. Read pairs containing missing characters are compared
-    position by position against read pairs of the same read lengths only. When max_error is
+    position by position against read pairs of the same read lengths only. When max_mismatch is
     above 0, all read pairs of the same read lengths are compared position by position.
     Read pairs whose read 1 or read 2 lengths differ never match.
 
     Arguments:
       sample_reads : OrderedDict mapping sample label to a list of
                      (coordinate, read 1 sequence, read 2 sequence) tuples.
-      max_error : the maximum mismatch rate allowed for both read 1 and read 2.
+      max_mismatch : the maximum number of mismatches allowed for both read 1 and read 2.
       ignore_chars : set of missing characters ignored when comparing sequences.
 
     Returns:
@@ -254,8 +253,8 @@ def findSharedReads(sample_reads, max_error=default_contam_max_error,
         matched[b].setdefault(pair_b, set()).add(a)
 
     def _compare(pair_a, pair_b):
-        return matchSeq(pair_a[0], pair_b[0], max_error, ignore_chars) and \
-               matchSeq(pair_a[1], pair_b[1], max_error, ignore_chars)
+        return matchSeq(pair_a[0], pair_b[0], max_mismatch, ignore_chars) and \
+               matchSeq(pair_a[1], pair_b[1], max_mismatch, ignore_chars)
 
     # Group read pairs by read lengths, since only equal lengths can match
     len_dict = OrderedDict()
@@ -264,7 +263,7 @@ def findSharedReads(sample_reads, max_error=default_contam_max_error,
             len_dict.setdefault((len(pair[0]), len(pair[1])), []).append((label, pair))
 
     for entries in len_dict.values():
-        if max_error > 0:
+        if max_mismatch > 0:
             # Mismatches are allowed, so every read pair from different samples must be scored
             for i, (label, pair) in enumerate(entries):
                 for label_b, pair_b in entries[i + 1:]:
@@ -1151,7 +1150,7 @@ def compareShard(task):
     processes.
 
     Arguments:
-      task : a tuple of (shard, tmp_dir, labels, max_error, distances), where distances is
+      task : a tuple of (shard, tmp_dir, labels, max_mismatch, distances), where distances is
              True to also write the pairwise Hamming distances to the shard distance file,
              each row prefixed by the barcode order.
 
@@ -1163,7 +1162,7 @@ def compareShard(task):
               distance rows, and hist is the distance histogram counts, or None when
               distances is False.
     """
-    shard, tmp_dir, labels, max_error, distances = task
+    shard, tmp_dir, labels, max_mismatch, distances = task
 
     # Combine the reads of each barcode across samples
     barcode_reads, order = {}, {}
@@ -1199,8 +1198,8 @@ def compareShard(task):
                 buffer = io.StringIO()
                 dist_rows += writeGroupDistances(buffer, tag, sample_reads, hist=hist)
                 for line in buffer.getvalue().splitlines(True):
-                    dist_handle.write(prefix + line)
-            shared = findSharedReads(sample_reads, max_error=max_error)
+                    dist_handle.writelines(prefix + line)
+            shared = findSharedReads(sample_reads, max_mismatch=max_mismatch)
             sharing = [s for s in sample_reads if shared[s]]
             if not sharing:
                 continue
@@ -1239,7 +1238,7 @@ def _writeTask(task):
 
 def removeContaminants(seq_files_1, seq_files_2, labels=None,
                      barcode_field=default_barcode_field, coord_type=default_coord,
-                     max_error=default_contam_max_error, dist_file=None,
+                     max_mismatch=default_contam_max_mismatch, dist_file=None,
                      shared_field=default_shared_field, batches=None,
                      out_args=default_out_args, nproc=1, shards=None):
     """
@@ -1272,7 +1271,7 @@ def removeContaminants(seq_files_1, seq_files_2, labels=None,
       labels : list of sample labels; if None use the read 1 file names.
       barcode_field : the annotation field containing the UMI barcode.
       coord_type : the sequence header format used to match mates.
-      max_error : the maximum read 1 and read 2 mismatch rate allowed between two
+      max_mismatch : the maximum number of mismatches allowed between two
                   read pairs to consider them shared.
       dist_file : if specified, write the pairwise Hamming distances of all read pairs
                   within each UMI and length group to this tab-delimited file. Only barcodes
@@ -1310,7 +1309,7 @@ def removeContaminants(seq_files_1, seq_files_2, labels=None,
     log['SAMPLES'] = ','.join(labels)
     log['BARCODE_FIELD'] = barcode_field
     log['COORD_TYPE'] = coord_type
-    log['MAX_ERROR'] = max_error
+    log['MAX_MISMATCH'] = max_mismatch
     log['DIST_FILE'] = os.path.basename(dist_file) if dist_file is not None else None
     log['NPROC'] = nproc
     printLog(log)
@@ -1366,7 +1365,7 @@ def removeContaminants(seq_files_1, seq_files_2, labels=None,
         dist_hist = {} if distances else None
         multi_count = contam_count = dist_count = 0
         shared_matrix = [[0] * len(labels) for _ in labels]
-        tasks = [(shard, tmp_dir, labels, max_error, distances) for shard in range(shards)]
+        tasks = [(shard, tmp_dir, labels, max_mismatch, distances) for shard in range(shards)]
         for shard_multi, shard_contam, matrix, dist_rows, hist in \
                 runTasks(compareShard, tasks, nproc=min(nproc, shards)):
             multi_count += shard_multi
@@ -1586,9 +1585,9 @@ def getArgParser():
                               choices=choices_coord, default=default_coord,
                               help='''The format of the sequence identifier which defines shared
                                    coordinate information across mate pairs.''')
-    group_contam.add_argument('--maxerror', action='store', dest='max_error', type=float,
-                              default=default_contam_max_error,
-                              help='''The maximum mismatch rate between two read pairs, for both
+    group_contam.add_argument('--maxmismatch', action='store', dest='max_mismatch', type=float,
+                              default=default_contam_max_mismatch,
+                              help='''The maximum number of mismatches between two read pairs, for both
                                    read 1 and read 2, to consider them shared. Ambiguous and gap
                                    positions are ignored. Reads of different lengths never
                                    match. The default of 0 requires identical sequences and

@@ -72,14 +72,17 @@ class TestRemoveContaminants(unittest.TestCase):
 
     def test_matchSeq(self):
         match = RemoveContaminants.matchSeq
+
         self.assertTrue(match('ACGTACGTAC', 'ACGTACGTAC'))
+        
         # Ns are ignored, but different lengths never match
         self.assertTrue(match('ACGTACGTAC', 'ACGNACGTAC'))
         self.assertFalse(match('ACGTACGTAC', 'ACGTACGTACGGGG'))
-        self.assertFalse(match('ACGTACGTAC', 'ACGTACGTA', max_error=0.5))
+        self.assertFalse(match('ACGTACGTAC', 'ACGTACGTA', max_mismatch=1))
         self.assertFalse(match('ACGTACGTAC', 'ACGTACGTAA'))
-        self.assertTrue(match('ACGTACGTAC', 'ACGTACGTAA', max_error=0.1))
-        self.assertFalse(match('ACGTACGTAC', 'ACGTACGTTT', max_error=0.1))
+        self.assertTrue(match('ACGTACGTAC', 'ACGTACGTAA', max_mismatch=1))
+        self.assertFalse(match('ACGTACGTAC', 'ACGTACGTTT', max_mismatch=1))
+        
         # Nothing comparable never matches
         self.assertFalse(match('NNNNN', 'NNNNN'))
         self.assertFalse(match('ACGT', 'NNNN'))
@@ -102,7 +105,7 @@ class TestRemoveContaminants(unittest.TestCase):
         pool = ['ACGTACGT', 'ACGTACG', 'ACGTTCGT', 'ACGNACGT', 'TTGCA', 'TTGCAAG', 'TTGCT',
                 'NNNN', '']
         for trial in range(400):
-            max_error = 0.0 if trial % 2 == 0 else 0.2
+            max_mismatch = 0 if trial % 2 == 0 else 1
             reads = OrderedDict()
             for s in 'ABCD':
                 reads[s] = [('%s%i' % (s, i), rng.choice(pool), rng.choice(pool))
@@ -111,12 +114,12 @@ class TestRemoveContaminants(unittest.TestCase):
             for a, b in combinations(reads, 2):
                 for ka, a1, a2 in reads[a]:
                     for kb, b1, b2 in reads[b]:
-                        if RemoveContaminants.matchSeq(a1, b1, max_error) and \
-                                RemoveContaminants.matchSeq(a2, b2, max_error):
+                        if RemoveContaminants.matchSeq(a1, b1, max_mismatch=max_mismatch) and \
+                                RemoveContaminants.matchSeq(a2, b2, max_mismatch=max_mismatch):
                             expected[a].setdefault(ka, set()).add(b)
                             expected[b].setdefault(kb, set()).add(a)
             expected = {s: {k: sorted(v) for k, v in d.items()} for s, d in expected.items()}
-            self.assertEqual(expected, RemoveContaminants.findSharedReads(reads, max_error=max_error),
+            self.assertEqual(expected, RemoveContaminants.findSharedReads(reads, max_mismatch=max_mismatch),
                              msg=str(reads))
 
     def test_collectSampleReads(self):
@@ -197,7 +200,7 @@ class TestRemoveContaminants(unittest.TestCase):
             plotted.update(matrix=matrix, labels=labels, totals=totals)
         RemoveContaminants.plotSharedHeatmap = _record
         try:
-            result, _ = self._run(max_error=0.05)
+            result, _ = self._run(max_mismatch=1)
         finally:
             RemoveContaminants.plotSharedHeatmap = original
         out_dir = [d for d in os.listdir(self.out_dir)][0]
@@ -264,7 +267,7 @@ class TestRemoveContaminants(unittest.TestCase):
     def test_readBatches(self):
         sheet = os.path.join(self.out_dir, 'samples.csv')
         with open(sheet, 'w') as h:
-            h.write('sample , batch\nA,run1\nB_R1,run2\nC,\n\n')
+            h.write('sample_id , batch\nA,run1\nB_R1,run2\nC,\n\n')
         batches = RemoveContaminants.readBatches(sheet)
         self.assertEqual({'A': 'run1', 'B_R1': 'run2', 'C': ''}, batches)
         # Labels match as is, then without a trailing read 1 suffix
@@ -464,7 +467,7 @@ class TestRemoveContaminants(unittest.TestCase):
             self.assertEqual(str(expected), out.strip())
 
     def test_removeContaminantsMaxError(self):
-        result, _ = self._run(max_error=0.05)
+        result, _ = self._run(max_mismatch=1)
         # One mismatch over 30 bases is now allowed
         self.assertIn('A_READ05', result[('A', 'R1', 'fail')])
         self.assertIn('B_READ04', result[('B', 'R1', 'fail')])
