@@ -9,3 +9,4 @@ dist/*
 run
 build
 docs/_build
+.vscode/*
