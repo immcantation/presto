@@ -1211,10 +1211,16 @@ def compareShard(task):
                                                        'wb')
                 pickle.dump(shared[s], handle, protocol=pickle.HIGHEST_PROTOCOL)
             addMatrix(matrix, countSharedPairs(shared, labels))
+            # Distinct shared read pairs, in order of first appearance across samples
+            seqs = OrderedDict()
+            for s in sharing:
+                for key, seq_1, seq_2 in sample_reads[s]:
+                    if key in shared[s]:  seqs[(seq_1, seq_2)] = None
             log_handle.write(prefix + '\t'.join([
                 tag, ','.join(sharing),
                 ','.join(str(len(shared[s])) for s in sharing),
-                ','.join(str(len(sample_reads[s])) for s in sharing)]) + '\n')
+                ','.join(str(len(sample_reads[s])) for s in sharing),
+                ','.join(p[0] for p in seqs), ','.join(p[1] for p in seqs)]) + '\n')
     finally:
         log_handle.close()
         if dist_handle is not None:  dist_handle.close()
@@ -1385,13 +1391,15 @@ def removeContaminants(seq_files_1, seq_files_2, labels=None,
         try:
             with open(log_file, 'w') as log_handle:
                 for line in heapq.merge(*shard_handles, key=_orderKey):
-                    tag, sharing, seq_counts, group_counts = \
+                    tag, sharing, seq_counts, group_counts, seqs_1, seqs_2 = \
                         line.rstrip('\n').split('\t')[2:]
                     rec_log = OrderedDict()
                     rec_log['BARCODE'] = tag
                     rec_log['SAMPLES'] = sharing
                     rec_log['SEQCOUNT'] = seq_counts
                     rec_log['GROUPCOUNT'] = group_counts
+                    rec_log['SEQUENCE1'] = seqs_1
+                    rec_log['SEQUENCE2'] = seqs_2
                     printLog(rec_log, handle=log_handle)
         finally:
             for handle in shard_handles:  handle.close()
@@ -1543,6 +1551,11 @@ def getArgParser():
                  GROUPCOUNT
                      the total number of read pairs with this barcode in each of those
                      samples, in the same order.
+                 SEQUENCE1
+                     a comma delimited list of the distinct read 1 sequences of the shared
+                     read pairs with this barcode.
+                 SEQUENCE2
+                     the read 2 sequences of the same shared read pairs, in the same order.
 
              distance table fields:
                  The --distlog table contains one row for every pair of read pairs within

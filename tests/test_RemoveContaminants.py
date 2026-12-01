@@ -166,6 +166,12 @@ class TestRemoveContaminants(unittest.TestCase):
         self.assertEqual({'AAAACCCCGGGG': ('A,B', '3,1', '3,1'),
                           'GGGGTTTTAAAA': ('B,C', '2,2', '2,2'),
                           'CCCCAAAAGGGG': ('A,B', '1,1', '2,1')}, found)
+        # Log holds the distinct shared read 1 and read 2 sequences, paired by position
+        for r in log:
+            seqs_1, seqs_2 = r['SEQUENCE1'].split(','), r['SEQUENCE2'].split(',')
+            self.assertEqual(len(seqs_1), len(seqs_2))
+            self.assertEqual(len(set(zip(seqs_1, seqs_2))), len(seqs_1))
+            self.assertTrue(all(seqs_1) and all(seqs_2))
 
     def test_countSharedPairs(self):
         flagged = {'A': {'a1': ['B'], 'a2': ['B', 'C']}, 'B': {'b1': ['A']}, 'C': {}}
